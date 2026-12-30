@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{if .}}Owner dashboard{{else}}Guest access{{end}} · File explorer</title>
+<link rel="stylesheet" href="/explorer.css">
+<script src="/explorer.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <strong class="brand"><span aria-hidden="true">⇄</span> File transfer</strong>
+    <span class="role">{{if .}}Owner dashboard{{else}}Guest access{{end}}</span>
+    <button id="theme" aria-label="Switch to dark mode">☾</button>
+  </div>
+</header>
+<main>
+  <p id="status" role="status">{{if .}}Sharing is off.{{else}}Pairing is required to access files.{{end}}</p>
+  {{if .}}
+  <form id="root" class="gate" action="/root" hidden>
+    <h1>Choose a folder</h1>
+    <label>Windows drive<select id="drive"><option value="">Choose a drive</option></select></label>
+    <label>Folder path<input name="folder" placeholder="C:\Folder" required></label>
+    <button class="primary">Open Directory</button>
+  </form>
+  {{else}}
+  <form id="pair" class="gate" action="/pair">
+    <h1>Join a share</h1>
+    <label>Guest code<input name="code" required autocomplete="off"></label>
+    <button class="primary">Request access</button>
+  </form>
+  {{end}}
+  <p id="error" role="alert"></p>
+  <section id="files" hidden>
+    <div class="bar heading">
+      <h1>{{if .}}File explorer{{else}}Shared with you{{end}}</h1>
+      {{if .}}<button id="changeRoot">Back to drive selection</button>{{end}}
+      <span id="permissions"></span>
+    </div>
+    <nav class="bar" id="navigation" aria-label="Folder navigation" hidden>
+      <button id="back" aria-label="Back" title="Back">←</button>
+      <button id="up" aria-label="Up" title="Up">↑</button>
+      <div id="crumbs"></div>
+    </nav>
+    <div class="bar tools">
+      <input type="search" id="search" aria-label="Search visible files" placeholder="Search files">
+      <button id="refresh">↻ Refresh</button>
+      {{if .}}
+      <button id="newFolder">+ Folder</button>
+      <button id="selected" class="primary" disabled>Share selected</button>
+      {{end}}
+      <a class="button" id="downloadSelected" hidden>Download selected</a>
+      <label class="button primary" id="upload" hidden>Upload<input id="picker" type="file" aria-label="Upload file"></label>
+    </div>
+    <div id="transfer" role="status"></div>
+    <div class="table">
+      <div class="row labels"><span>Name</span><span>Type</span><span>Size</span><span>Last modified</span><span>Actions</span></div>
+      <div id="list"></div>
+      <p id="empty" role="status"></p>
+    </div>
+  </section>
+  {{if .}}
+  <section id="shares" hidden><h2>Shares</h2><div id="cards"></div></section>
+  <dialog id="folderDialog" aria-labelledby="folderTitle">
+    <form id="mkdir" action="/mkdir">
+      <h2 id="folderTitle">New folder</h2>
+      <label>Folder name<input name="name" required autofocus></label>
+      <div class="bar"><button type="button" data-close>Cancel</button><button class="primary">Create folder</button></div>
+    </form>
+  </dialog>
+  <dialog id="shareDialog" aria-labelledby="shareTitle">
+    <form id="create" action="/share">
+      <h2 id="shareTitle">Share files</h2>
+      <div id="selection"></div>
+      <label>Expires in minutes<input type="number" name="minutes" min="1" max="1440" value="60" required></label>
+      <div class="grants">
+        <span>View included</span>
+        <label>Upload<input name="upload" type="checkbox" role="switch"></label>
+        <label>Download<input name="download" type="checkbox" role="switch"></label>
+        <label>Delete<input name="delete" type="checkbox" role="switch"></label>
+      </div>
+      <p>Guests must pair and wait for your approval.</p>
+      <div class="bar"><button type="button" data-close>Cancel</button><button class="primary" id="link">Create link</button></div>
+    </form>
+  </dialog>
+  <dialog id="qrDialog" aria-label="Invitation QR code">
+    <h2>Local invitation</h2><img id="qr" alt="Guest invitation QR code"><button data-close>Close</button>
+  </dialog>
+  {{end}}
+  <dialog id="preview" aria-labelledby="previewName">
+    <h2 id="previewName"></h2><div id="content"></div><button data-close>Close</button>
+  </dialog>
+  <dialog id="warning" aria-labelledby="title">
+    <h2 id="title">Delete file?</h2>
+    <p><b id="filename"></b></p>
+    <p>This permanently deletes the file from the PC. This cannot be undone.</p>
+    <div class="bar"><button id="cancel" data-close autofocus>Cancel</button><button id="confirm" class="danger">Delete</button></div>
+  </dialog>
+</main>
+</body>
+</html>
