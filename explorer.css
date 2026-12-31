@@ -57,7 +57,7 @@ form label { gap: 5px }
 .grants { justify-content: space-between }
 .grants label, #selection label { display: flex; align-items: center; gap: 8px }
 #selection { max-height: 25vh; overflow: auto }
-#selection label { padding: 6px 0 }
+#selection label { padding: 6px }
 #selection input, .name input { flex: none }
 #selection span, .filename, #filename, #previewName, article p, #transfer, #crumbs button { overflow-wrap: anywhere; white-space: pre-wrap }
 .heading, nav, .tools { margin: 15px 0 }
