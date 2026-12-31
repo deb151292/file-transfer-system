@@ -1,9 +1,12 @@
 name: Go checks
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [main, master]
+  pull_request:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   test:
@@ -27,3 +30,57 @@ jobs:
         working-directory: tunnel
       - run: npm test
         working-directory: tunnel
+
+  release:
+    needs: test
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Generate next version tag
+        id: version
+        run: |
+          LATEST_TAG=$(git tag -l "v*" --sort=-v:refname | head -n 1)
+          if [ -z "$LATEST_TAG" ]; then
+            LATEST_TAG="v0.0.0"
+          fi
+          VERSION=${LATEST_TAG#v}
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION"
+          NEXT_PATCH=$((PATCH + 1))
+          NEW_TAG="v${MAJOR}.${MINOR}.${NEXT_PATCH}"
+          echo "new_tag=$NEW_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Build Windows, macOS, and Linux binaries
+        run: |
+          mkdir -p release
+
+          # Generate Windows icon resource (.syso) from icon.ico
+          go run github.com/akavel/rsrc@latest -ico icon.ico -arch amd64 -o rsrc_windows_amd64.syso
+
+          # Windows (64-bit, custom icon, no CMD window)
+          GOOS=windows GOARCH=amd64 go build -ldflags="-H=windowsgui -s -w" -o release/file-transfer-system-windows-amd64.exe .
+
+          # macOS (Apple Silicon)
+          GOOS=darwin GOARCH=arm64 go build -ldflags="-s -w" -o release/file-transfer-system-darwin-arm64 .
+
+          # macOS (Intel)
+          GOOS=darwin GOARCH=amd64 go build -ldflags="-s -w" -o release/file-transfer-system-darwin-amd64 .
+
+          # Linux (64-bit)
+          GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o release/file-transfer-system-linux-amd64 .
+
+      - name: Create and publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.new_tag }}
+          name: Release ${{ steps.version.outputs.new_tag }}
+          files: release/*
+          generate_release_notes: true
+          make_latest: true
