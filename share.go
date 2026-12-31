@@ -34,6 +34,7 @@ type share struct {
 	guestHost     string
 	id            string
 	root          *os.Root
+	rootPath      string // Absolute path for cross-share checks. Nested Root.Name is relative in Go 1.25.
 	expires       time.Time
 	timer         *time.Timer
 	ctx           context.Context
@@ -240,9 +241,9 @@ func (s *system) checkHeartbeat() {
 	close(s.idle)
 }
 
-func newScope(root *os.Root) *share {
+func newScope(root *os.Root, rootPath string) *share {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &share{id: rand.Text(), root: root, ctx: ctx, cancel: cancel, confirmations: make(map[string]confirmation)}
+	return &share{id: rand.Text(), root: root, rootPath: rootPath, ctx: ctx, cancel: cancel, confirmations: make(map[string]confirmation)}
 }
 
 func (sh *share) close() {
@@ -290,7 +291,8 @@ func (e endpoint) openRoot(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Enter an absolute folder path.", 400)
 		return
 	}
-	root, err := os.OpenRoot(filepath.Clean(folder))
+	folder = filepath.Clean(folder)
+	root, err := os.OpenRoot(folder)
 	if err != nil {
 		http.Error(w, "Cannot open this folder.", 400)
 		return
@@ -298,7 +300,7 @@ func (e endpoint) openRoot(w http.ResponseWriter, r *http.Request) {
 	if e.workspace != nil {
 		e.workspace.close()
 	}
-	e.workspace = newScope(root)
+	e.workspace = newScope(root, folder)
 }
 
 func (e endpoint) start(w http.ResponseWriter, r *http.Request) {
@@ -351,7 +353,7 @@ func (e endpoint) start(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Folder unavailable.", 409)
 		return
 	}
-	sh := newScope(root)
+	sh := newScope(root, filepath.Join(e.workspace.rootPath, base))
 	sh.guestHost = e.guestHost
 	sh.directory = directory
 	sh.guests = make(map[string]guestSession)
@@ -522,7 +524,7 @@ func (e endpoint) status(w http.ResponseWriter, r *http.Request) {
 		state.Drives = drives()
 		if e.workspace != nil {
 			state.Share = e.workspace.id
-			state.Folder = e.workspace.root.Name()
+			state.Folder = e.workspace.rootPath
 			state.Access = permissions{true, true, true}
 		}
 		for _, sh := range e.shares {

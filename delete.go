@@ -64,11 +64,11 @@ func containsPath(parent, child string) bool {
 // Never use the filtered explorer list for deletion. Every entry, including
 // hidden uploads, must pass inspection before anything is removed.
 func (s *system) deletionTree(sh *share, name string, info os.FileInfo) ([]selection, error) {
-	target := filepath.Join(sh.root.Name(), name)
+	target := filepath.Join(sh.rootPath, name)
 	if info.IsDir() {
 		for _, other := range s.shares {
 			root, err := other.root.Lstat(".")
-			if err != nil || os.SameFile(info, root) || containsPath(target, other.root.Name()) {
+			if err != nil || os.SameFile(info, root) || containsPath(target, other.rootPath) {
 				return nil, os.ErrPermission
 			}
 		}
@@ -114,7 +114,7 @@ func (s *system) deletionTree(sh *share, name string, info os.FileInfo) ([]selec
 func (s *system) invalidate(removed string) {
 	for _, sh := range s.shares {
 		for id, item := range sh.files {
-			if containsPath(removed, filepath.Join(sh.root.Name(), item.path)) {
+			if containsPath(removed, filepath.Join(sh.rootPath, item.path)) {
 				delete(sh.files, id)
 			}
 		}
@@ -218,6 +218,6 @@ func (e endpoint) confirm(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, message, 409)
 			return
 		}
-		e.invalidate(filepath.Join(sh.root.Name(), item.path))
+		e.invalidate(filepath.Join(sh.rootPath, item.path))
 	}
 }

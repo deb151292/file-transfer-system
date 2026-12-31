@@ -262,7 +262,7 @@ func (e endpoint) publish(w http.ResponseWriter, r *http.Request) {
 func (s *system) trackTransfer(sh *share, names ...string) func() {
 	id := rand.Text()
 	for _, name := range names {
-		s.transfers[id] = append(s.transfers[id], filepath.Join(sh.root.Name(), name))
+		s.transfers[id] = append(s.transfers[id], filepath.Join(sh.rootPath, name))
 	}
 	return func() {
 		s.mu.Lock()
