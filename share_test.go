@@ -437,6 +437,17 @@ func (b *blockedTransfer) SetWriteDeadline(time.Time) error {
 }
 
 func TestRevokeDuringTransfer(t *testing.T) {
+	testInterruptedTransfer(t, func(f *fixture) {
+		f.owner.post("/revoke", url.Values{"share": {f.current.id}}, 200)
+	})
+}
+
+func TestShutdownDuringTransfer(t *testing.T) {
+	testInterruptedTransfer(t, func(f *fixture) { f.shutdown() })
+}
+
+func testInterruptedTransfer(t *testing.T, stop func(*fixture)) {
+	t.Helper()
 	for _, path := range []string{"/upload", "/download"} {
 		t.Run(path, func(t *testing.T) {
 			f := setup(t, url.Values{"upload": {"on"}, "download": {"on"}})
@@ -463,7 +474,7 @@ func TestRevokeDuringTransfer(t *testing.T) {
 			if !strings.Contains(list.Body.String(), "sample.txt") || strings.Contains(list.Body.String(), "new.txt") {
 				t.Fatal("Incomplete upload visible")
 			}
-			f.owner.post("/revoke", url.Values{"share": {f.current.id}}, 200)
+			stop(f)
 			select {
 			case <-done:
 			case <-time.After(5 * time.Second):

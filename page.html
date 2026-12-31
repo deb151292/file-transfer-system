@@ -10,8 +10,8 @@
 <body>
 <header>
   <div class="bar">
+    <strong class="role">{{if .Owner}}Owner Dashboard{{else}}Guest Dashboard{{end}}</strong>
     <strong class="brand"><span aria-hidden="true">⇄</span> File transfer</strong>
-    <span class="role">{{if .Owner}}Owner dashboard{{else}}Guest access{{end}}</span>
     <button id="theme" aria-label="Switch to dark mode">☾</button>
   </div>
 </header>

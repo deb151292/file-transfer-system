@@ -21,6 +21,7 @@ import (
 const (
 	inviteLifetime       = 5 * time.Minute
 	confirmationLifetime = 30 * time.Second
+	ownerGrace           = 15 * time.Second
 )
 
 type permissions struct {
@@ -61,18 +62,28 @@ type selection struct {
 }
 
 type system struct {
-	tunnel    *tunnel
-	transfers map[string][]string
-	guestHost string
-	mu        sync.Mutex
-	loginCode string
-	owner     string
-	workspace *share
-	shares    map[string]*share
+	idle          chan struct{}
+	ownerDeadline time.Time
+	ownerTimer    *time.Timer
+	tunnel        *tunnel
+	transfers     map[string][]string
+	guestHost     string
+	mu            sync.Mutex
+	loginCode     string
+	owner         string
+	workspace     *share
+	shares        map[string]*share
 }
 
 func newSystem() *system {
-	return &system{tunnel: newTunnel(), guestHost: guestAddress, loginCode: rand.Text(), shares: make(map[string]*share), transfers: make(map[string][]string)}
+	return &system{
+		idle:      make(chan struct{}),
+		tunnel:    newTunnel(),
+		guestHost: guestAddress,
+		loginCode: rand.Text(),
+		shares:    make(map[string]*share),
+		transfers: make(map[string][]string),
+	}
 }
 
 type endpoint struct {
@@ -89,6 +100,7 @@ func (s *system) router(owner bool) *http.ServeMux {
 		e.address = ownerAddress
 		e.cookie = "owner_session"
 		mux.HandleFunc("POST /login", e.action(e.login))
+		mux.HandleFunc("POST /heartbeat", e.action(e.heartbeat))
 		mux.HandleFunc("GET /network", e.action(e.network))
 		mux.HandleFunc("POST /network", e.action(e.selectIP))
 		mux.HandleFunc("POST /tunnel/start", e.controlTunnel)
@@ -198,6 +210,34 @@ func (e endpoint) login(w http.ResponseWriter, r *http.Request) {
 	}
 	e.loginCode = ""
 	e.owner = e.setSession(w)
+}
+
+// action holds the system lock. All owner tabs renew the same deadline.
+func (e endpoint) heartbeat(w http.ResponseWriter, r *http.Request) {
+	if !e.isOwner(r) {
+		http.Error(w, "Sign in first.", http.StatusForbidden)
+		return
+	}
+	e.ownerDeadline = time.Now().Add(ownerGrace)
+	if e.ownerTimer == nil {
+		e.ownerTimer = time.AfterFunc(ownerGrace, e.checkHeartbeat)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *system) checkHeartbeat() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ownerTimer == nil {
+		return
+	}
+	if remaining := time.Until(s.ownerDeadline); remaining > 0 {
+		s.ownerTimer.Reset(remaining)
+		return
+	}
+	s.owner = ""
+	s.ownerTimer = nil
+	close(s.idle)
 }
 
 func newScope(root *os.Root) *share {

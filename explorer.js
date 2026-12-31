@@ -24,8 +24,8 @@ function link(label, href) {
   node.href = href
   return node
 }
-async function request(url, body) {
-  const response = await fetch(url, body ? {method: 'POST', body: new URLSearchParams(body)} : {})
+async function request(url, body, signal) {
+  const response = await fetch(url, body ? {method: 'POST', body: new URLSearchParams(body), signal} : {})
   if (!response.ok) throw Error(await response.text())
   return response
 }
@@ -162,46 +162,51 @@ function renderShares() {
   cards.replaceChildren()
   for (const share of state.Shares || []) {
     const card = make('article')
-    const status = share.Pending ? 'Awaiting approval' : share.Approved ? 'Approved' : share.Link ? 'Guest link' : 'Invitation expired'
-    card.append(make('strong', status), make('p', share.Files?.join('\n') || 'No files remaining.'),
-      make('p', grants(share.Grants) + ' · ' + expiry(share)))
-    const actions = make('div','','bar')
+    const status = share.Pending ? 'Awaiting approval' : share.Approved ? 'Approved' : share.Link ? '' : 'Invitation expired'
+    const field = (label, value, ...controls) => {
+      const row = make('div', '', 'share-field')
+      row.append(make('strong', label), value)
+      if (controls.length) {
+        const actions = make('div', '', 'bar')
+        actions.append(...controls)
+        row.append(actions)
+      }
+      card.append(row)
+    }
+    if (status) card.append(make('strong', status))
+    field('Files', make('p', share.Files?.join('\n') || 'No files remaining.'))
+    field('Permissions', make('p', grants(share.Grants)))
+    field('Expiry', make('p', expiry(share)))
     const manage = async (path, params = {}) => {
       await request(path, {share:share.ID, ...params})
       await update()
       if (path === '/publish' && explorerOpen) await refresh()
     }
     if (share.Link) {
-      const input = make('input')
-      input.readOnly = true
-      input.value = share.Link
-      input.ariaLabel = 'Guest link'
-      actions.append(input, button('Copy link', async () => {
-        await navigator.clipboard.writeText(share.Link)
-        text('status','Link copied.')
-      }))
+      field('Guest link', make('p', share.Link),
+        button('Copy link', async () => {
+          await navigator.clipboard.writeText(share.Link)
+          text('status','Link copied.')
+        }), button('QR code', () => {
+          el('qr').src = '/qr?' + new URLSearchParams({share:share.ID})
+          el('qrDialog').showModal()
+        }))
       if (share.Code) {
-        actions.append(make('code', share.Code), button('Copy code', async () => {
+        field('Guest code', make('code', share.Code), button('Copy code', async () => {
           await navigator.clipboard.writeText(share.Code)
           text('status','Code copied.')
         }))
-      } else actions.append(make('span', 'Guest code expired'))
-      actions.append(button('QR code', () => {
-        el('qr').src = '/qr?' + new URLSearchParams({share:share.ID})
-        el('qrDialog').showModal()
-      }))
+      } else card.append(make('span', 'Guest code expired'))
       if (share.RemoteLink) {
-        const remote = make('input')
-        remote.readOnly = true
-        remote.value = share.RemoteLink
-        remote.ariaLabel = 'Remote guest link'
-        actions.append(remote, button('Copy remote link', () => navigator.clipboard.writeText(share.RemoteLink)),
+        field('Remote guest link', make('p', share.RemoteLink),
+          button('Copy remote link', () => navigator.clipboard.writeText(share.RemoteLink)),
           button('Remote QR code', () => {
             el('qr').src = '/qr?' + new URLSearchParams({share:share.ID, remote:'1'})
             el('qrDialog').showModal()
           }))
       }
     }
+    const actions = make('div', '', 'bar')
     for (const request of share.Requests || []) {
       actions.append(button('Approve guest ' + request.slice(0,6), () => manage('/approve',{request}), 'primary'))
     }
@@ -422,9 +427,32 @@ el('confirm').onclick = async () => {
   await refresh().catch(fail)
   await update().catch(fail)
 }
+function startHeartbeat() {
+  let sending = false
+  async function heartbeat() {
+    if (sending || !state.SignedIn) return
+    sending = true
+    try {
+      await request('/heartbeat', {}, AbortSignal.timeout(3000))
+    } catch {
+      // Retry on the next tick without interrupting the explorer.
+    } finally {
+      sending = false
+    }
+  }
+  heartbeat()
+  setInterval(heartbeat, 3000)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') heartbeat()
+  })
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) heartbeat()
+  })
+}
 async function start() {
   if (owner && invitation) await request('/login', {code:invitation})
   await update()
+  if (owner && state.SignedIn) startHeartbeat()
   setInterval(() => update().catch(fail), 3000)
 }
 start().catch(fail)

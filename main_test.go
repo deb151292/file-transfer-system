@@ -55,9 +55,10 @@ func TestHomePages(t *testing.T) {
 		address string
 		router  http.Handler
 		message string
+		heading string
 	}{
-		{"owner", ownerAddress, ownerRouter(), "Sharing is off."},
-		{"guest", guestAddress, guestRouter(), "Pairing is required to access files."},
+		{"owner", ownerAddress, ownerRouter(), "Sharing is off.", "Owner Dashboard"},
+		{"guest", guestAddress, guestRouter(), "Pairing is required to access files.", "Guest Dashboard"},
 	} {
 		t.Run(page.name, func(t *testing.T) {
 			response := httptest.NewRecorder()
@@ -65,7 +66,10 @@ func TestHomePages(t *testing.T) {
 			if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), page.message) {
 				t.Fatalf("got HTTP %d with body %q, want HTTP 200 with %q", response.Code, response.Body, page.message)
 			}
-			if page.name == "guest" && strings.Contains(response.Body.String(), "Owner dashboard") {
+			if !strings.Contains(response.Body.String(), `class="role">`+page.heading+"<") {
+				t.Errorf("Missing %s heading", page.heading)
+			}
+			if page.name == "guest" && strings.Contains(strings.ToLower(response.Body.String()), "owner dashboard") {
 				t.Fatal("guest page exposed the owner dashboard")
 			}
 		})

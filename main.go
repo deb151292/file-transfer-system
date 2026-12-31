@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"log"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -141,10 +143,35 @@ func main() {
 	go func() { errs <- owner.Serve(ownerListener) }()
 	select {
 	case <-signals:
+	case <-app.idle:
+		log.Print("Owner heartbeat timed out. Shutting down.")
 	case err := <-errs:
 		log.Print(err)
 	}
-	owner.Close()
-	app.tunnel.shutdown()
-	guest.Close()
+	app.shutdown(owner, guest)
+}
+
+func (s *system) shutdown(servers ...*http.Server) {
+	// Invalidate sessions and interrupt transfers before waiting for handlers.
+	s.mu.Lock()
+	s.loginCode, s.owner = "", ""
+	if s.ownerTimer != nil {
+		s.ownerTimer.Stop()
+		s.ownerTimer = nil
+	}
+	s.end()
+	s.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var draining sync.WaitGroup
+	for _, server := range servers {
+		draining.Go(func() {
+			if err := server.Shutdown(ctx); err != nil {
+				server.Close()
+			}
+		})
+	}
+	draining.Wait()
+	s.tunnel.shutdown()
 }

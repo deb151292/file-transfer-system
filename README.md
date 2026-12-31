@@ -138,4 +138,28 @@ go build -o "${TMPDIR:-/tmp}/file-transfer" .
 
 ## Stop the app
 
-Press **Ctrl+C** in the terminal running `go run .` to stop both servers.
+The signed-in owner dashboard sends a heartbeat on load and every 3 seconds,
+including while the explorer is open. Monitoring starts with the first valid
+heartbeat. Any signed-in owner tab keeps the app running. After 15 seconds
+without an owner heartbeat, the app shuts down. Guest activity does not
+extend the deadline.
+
+Browsers can delay or suspend timers in background tabs, and a sleeping
+device can interrupt heartbeats. The app may stop even with a tab open.
+Returning to a visible page or restoring it from browser history sends
+another heartbeat if the app is still running.
+
+Automatic shutdown and **Ctrl+C** both end shares, cancel active transfers,
+stop both servers and wait for the managed tunnel helper to exit.
+
+To check this locally, run `go run . -lan-ip=` and use the temporary sample
+folder from the walkthrough.
+
+1. Refresh the signed-in dashboard and reopen the explorer. Wait more than
+   15 seconds and verify that the page still works.
+2. Open the dashboard in a second tab in the same browser profile. Close
+   the first tab and verify that the second still works after 15 seconds.
+3. Close the last owner tab. After about 15 seconds from the last heartbeat,
+   check that the process exits and the old guest page cannot reconnect.
+4. Run `go run . -lan-ip=` again. Verify that the new dashboard opens and
+   the old shares are gone.
