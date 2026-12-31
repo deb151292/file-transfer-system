@@ -3,9 +3,51 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 )
+
+func TestWindowsDrivePicker(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows drive enumeration")
+	}
+	volumes := drives()
+	if len(volumes) == 0 {
+		t.Fatal("No Windows drives detected")
+	}
+	for _, drive := range volumes {
+		if len(drive) != 3 || drive[0] < 'A' || drive[0] > 'Z' || drive[1:] != ":\\" {
+			t.Fatal("Expected a Windows drive root")
+		}
+	}
+	w := httptest.NewRecorder()
+	ownerRouter().ServeHTTP(w, httptest.NewRequest("GET", "http://"+ownerAddress+"/", nil))
+	for _, label := range []string{`id="drive"`, `placeholder="C:\Folder"`, "Back to drive selection"} {
+		if !strings.Contains(w.Body.String(), label) {
+			t.Errorf("Missing Windows control %q", label)
+		}
+	}
+}
+
+func TestUnixFolderSelector(t *testing.T) {
+	var body strings.Builder
+	if runtime.GOOS == "windows" {
+		// Exercise the same embedded template with a non-Windows host fixture.
+		if err := page.Execute(&body, struct{ Owner, Windows bool }{Owner: true}); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		w := httptest.NewRecorder()
+		ownerRouter().ServeHTTP(w, httptest.NewRequest("GET", "http://"+ownerAddress+"/", nil))
+		body.Write(w.Body.Bytes())
+	}
+	html := body.String()
+	if strings.Contains(html, "Windows drive") || strings.Contains(html, `C:\Folder`) ||
+		!strings.Contains(html, `placeholder="/path/to/folder"`) || !strings.Contains(html, "Back to folder selection") {
+		t.Fatal("Expected a native absolute path example and folder navigation without Windows drive controls")
+	}
+}
 
 func TestHomePages(t *testing.T) {
 	for _, page := range []struct {

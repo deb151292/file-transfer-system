@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"html/template"
 	"net/http"
+	"runtime"
 )
 
 //go:embed page.html
@@ -32,5 +33,5 @@ func (e endpoint) home(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-	page.Execute(w, e.ownerSide)
+	page.Execute(w, struct{ Owner, Windows bool }{Owner: e.ownerSide, Windows: runtime.GOOS == "windows"})
 }

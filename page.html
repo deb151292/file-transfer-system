@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{if .}}Owner dashboard{{else}}Guest access{{end}} · File explorer</title>
+<title>{{if .Owner}}Owner dashboard{{else}}Guest access{{end}} · File explorer</title>
 <link rel="stylesheet" href="/explorer.css">
 <script src="/explorer.js" defer></script>
 </head>
@@ -11,17 +11,17 @@
 <header>
   <div class="bar">
     <strong class="brand"><span aria-hidden="true">⇄</span> File transfer</strong>
-    <span class="role">{{if .}}Owner dashboard{{else}}Guest access{{end}}</span>
+    <span class="role">{{if .Owner}}Owner dashboard{{else}}Guest access{{end}}</span>
     <button id="theme" aria-label="Switch to dark mode">☾</button>
   </div>
 </header>
 <main>
-  <p id="status" role="status">{{if .}}Sharing is off.{{else}}Pairing is required to access files.{{end}}</p>
-  {{if .}}
+  <p id="status" role="status">{{if .Owner}}Sharing is off.{{else}}Pairing is required to access files.{{end}}</p>
+  {{if .Owner}}
   <form id="root" class="gate" action="/root" hidden>
     <h1>Choose a folder</h1>
-    <label>Windows drive<select id="drive"><option value="">Choose a drive</option></select></label>
-    <label>Folder path<input name="folder" placeholder="C:\Folder" required></label>
+    {{if .Windows}}<label>Windows drive<select id="drive"><option value="">Choose a drive</option></select></label>{{end}}
+    <label>Folder path<input name="folder" placeholder="{{if .Windows}}C:\Folder{{else}}/path/to/folder{{end}}" required></label>
     <button class="primary">Open Directory</button>
   </form>
   {{else}}
@@ -34,8 +34,8 @@
   <p id="error" role="alert"></p>
   <section id="files" hidden>
     <div class="bar heading">
-      <h1>{{if .}}File explorer{{else}}Shared with you{{end}}</h1>
-      {{if .}}<button id="changeRoot">Back to drive selection</button>{{end}}
+      <h1>{{if .Owner}}File explorer{{else}}Shared with you{{end}}</h1>
+      {{if .Owner}}<button id="changeRoot">Back to {{if .Windows}}drive{{else}}folder{{end}} selection</button>{{end}}
       <span id="permissions"></span>
     </div>
     <nav class="bar" id="navigation" aria-label="Folder navigation" hidden>
@@ -46,7 +46,7 @@
     <div class="bar tools">
       <input type="search" id="search" aria-label="Search visible files" placeholder="Search files">
       <button id="refresh">↻ Refresh</button>
-      {{if .}}
+      {{if .Owner}}
       <button id="newFolder">+ Folder</button>
       <button id="selected" class="primary" disabled>Share selected</button>
       {{end}}
@@ -60,7 +60,7 @@
       <p id="empty" role="status"></p>
     </div>
   </section>
-  {{if .}}
+  {{if .Owner}}
   <section id="shares" hidden><h2>Shares</h2><div id="cards"></div></section>
   <dialog id="folderDialog" aria-labelledby="folderTitle">
     <form id="mkdir" action="/mkdir">

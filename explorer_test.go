@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -115,6 +117,59 @@ func TestViewOnlyAndReplacement(t *testing.T) {
 	if c.request("GET", c.file("/files", ""), nil, "", 200).Body.String() != "[]\n" {
 		t.Fatal("Replacement exposed")
 	}
+}
+
+func TestRootPermissionDenied(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Requires Unix directory permissions")
+	}
+	f := setup(t, nil)
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0000); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0700)
+	if root, err := os.OpenRoot(dir); err == nil {
+		root.Close()
+		t.Skip("Runner can bypass directory permissions")
+	}
+	f.owner.post("/root", url.Values{"folder": {dir}}, 400)
+	f.owner.request("GET", f.owner.file("/files", ""), nil, "", 200)
+}
+
+func TestNativePaths(t *testing.T) {
+	f := setup(t, nil)
+	root := filepath.Join(t.TempDir(), "Sample 资料")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	f.owner.post("/root", url.Values{"folder": {root}}, 200)
+	f.owner.share = f.workspace.id
+	f.owner.post("/root", url.Values{"folder": {filepath.Join(root, "missing")}}, 400)
+	f.owner.post("/root", url.Values{"folder": {"relative"}}, 400)
+	f.owner.post("/mkdir", url.Values{"name": {"Folder 1"}}, 200)
+	f.owner.post("/mkdir", url.Values{"dir": {"Folder 1"}, "name": {"雪"}}, 200)
+	dir := "Folder 1/雪"
+	name := "café + 1.txt"
+	upload := f.owner.file("/upload", name) + "&dir=" + url.QueryEscape(dir)
+	f.owner.request("POST", upload, strings.NewReader("fixture"), "http://"+ownerAddress, 201)
+	f.owner.request("POST", upload, strings.NewReader("other"), "http://"+ownerAddress, 409)
+	id := dir + "/" + name
+	list := f.owner.request("GET", f.owner.file("/files", "")+"&dir="+url.QueryEscape(dir), nil, "", 200)
+	var entries []entry
+	if json.Unmarshal(list.Body.Bytes(), &entries) != nil || len(entries) != 1 || entries[0].ID != id {
+		t.Fatal("Expected a slash-separated explorer ID")
+	}
+	f.create(url.Values{"file": {id}, "download": {"on"}})
+	f.pair()
+	if f.guest.request("GET", f.guest.file("/download", f.guest.id), nil, "", 200).Body.String() != "fixture" {
+		t.Fatal("Download mismatch")
+	}
+	zip := f.owner.request("GET", f.owner.file("/zip", "")+"&dir=Folder+1", nil, "", 200)
+	checkArchive(t, zip.Body.Bytes(), map[string]string{"雪/" + name: "fixture"})
+	f.owner.post("/delete/confirm", f.owner.prepare(id), 200)
+	f.guest.request("GET", f.guest.file("/download", f.guest.id), nil, "", 404)
+	f.owner.post("/delete/confirm", f.owner.prepare("Folder 1"), 200)
 }
 
 func TestOwnerFolderArchive(t *testing.T) {

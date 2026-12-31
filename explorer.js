@@ -1,5 +1,6 @@
 const el = id => document.getElementById(id)
 const owner = !!el('root')
+const drivePicker = el('drive')
 const invitation = owner ? location.hash.slice(1) : new URLSearchParams(location.search).get('share')
 if (owner && invitation) history.replaceState(null, '', '/')
 let explorerOpen = false
@@ -216,9 +217,9 @@ async function update() {
   if (owner) {
     show('root', state.SignedIn && !active)
     if (!state.SignedIn) text('error','Use the dashboard opened by the local app.')
-    if (state.SignedIn && el('drive').options.length === 1) {
-      for (const drive of state.Drives || []) el('drive').add(new Option(drive, drive))
-      el('drive').parentElement.hidden = !state.Drives?.length
+    if (state.SignedIn && drivePicker?.options.length === 1) {
+      for (const drive of state.Drives || []) drivePicker.add(new Option(drive, drive))
+      drivePicker.parentElement.hidden = !state.Drives?.length
     }
     if (sharesChanged) renderShares()
     text('permissions', '')
@@ -246,7 +247,7 @@ if (owner) {
     minutes.disabled = el('noExpiry').checked
     show('expiryNote', minutes.disabled)
   }
-  el('drive').onchange = () => { el('root').elements.folder.value = el('drive').value }
+  if (drivePicker) drivePicker.onchange = () => { el('root').elements.folder.value = drivePicker.value }
   el('changeRoot').onclick = () => {
     explorerOpen = false
     revision++

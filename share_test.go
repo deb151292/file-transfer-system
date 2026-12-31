@@ -385,6 +385,11 @@ func TestSymlink(t *testing.T) {
 	if err := f.files.Symlink("../sample.txt", "folder/alias"); err != nil {
 		t.Fatal(err)
 	}
+	if err := f.files.Symlink(t.TempDir(), "folder/outside"); err != nil {
+		t.Fatal(err)
+	}
+	f.owner.request("GET", f.owner.file("/files", "")+"&dir=folder/outside", nil, "", 404)
+	f.owner.post("/share", url.Values{"workspace": {f.owner.share}, "directory": {"folder/outside"}, "minutes": {"60"}}, 400)
 	w := f.owner.request("GET", f.owner.file("/zip", "")+"&dir=folder", nil, "", 200)
 	f.owner.post("/delete/prepare", url.Values{"id": {"folder"}}, 400)
 	checkArchive(t, w.Body.Bytes(), nil)
