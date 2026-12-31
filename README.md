@@ -1,6 +1,12 @@
-# file-transfer-system
+# File-transfer-system
 
-The app runs on a Windows, macOS or Linux host. The owner dashboard listens on `127.0.0.1:8080`. The guest explorer uses port 8081 and automatically enables LAN access when the host has one suitable LAN IPv4 address. Use separate browser profiles for local testing. The app serves its own CSS, JavaScript and QR codes. It runs without Node.js or a CDN.
+Use this app to move large files, such as videos, between your PC and phone without uploading them to cloud storage. Guests use a browser. You choose which files or folder to share, approve each guest and control whether they can upload, download or delete files. You can revoke access at any time.
+
+**LAN downloads** can be very fast on a good local network because files travel directly from the host PC to the receiving device. **Remote downloads** use LocalTunnel and depend on both internet connections, especially the host PC’s upload speed and the receiving device’s download speed.
+
+**Platform testing** — The app has been tested on Windows. The macOS and Linux builds compiled successfully, but the app has yet to be tested on either platform. Any platform-specific bugs remain unverified and unresolved.
+
+The owner dashboard listens on `127.0.0.1:8080`. The guest explorer uses port 8081 and automatically enables LAN access when the host has one suitable LAN IPv4 address. Use separate browser profiles for local testing. The app serves its own CSS, JavaScript and QR codes. Local and LAN sharing run without Node.js or a CDN.
 
 ## Explorer and access
 
