@@ -29,6 +29,7 @@ type permissions struct {
 }
 
 type share struct {
+	guestHost     string
 	id            string
 	root          *os.Root
 	expires       time.Time
@@ -59,6 +60,8 @@ type selection struct {
 }
 
 type system struct {
+	transfers map[string][]string
+	guestHost string
 	mu        sync.Mutex
 	loginCode string
 	owner     string
@@ -67,7 +70,7 @@ type system struct {
 }
 
 func newSystem() *system {
-	return &system{loginCode: rand.Text(), shares: make(map[string]*share)}
+	return &system{guestHost: guestAddress, loginCode: rand.Text(), shares: make(map[string]*share), transfers: make(map[string][]string)}
 }
 
 type endpoint struct {
@@ -78,7 +81,7 @@ type endpoint struct {
 }
 
 func (s *system) router(owner bool) *http.ServeMux {
-	e := endpoint{s, owner, guestAddress, "guest_session"}
+	e := endpoint{s, owner, s.guestHost, "guest_session"}
 	mux := http.NewServeMux()
 	if owner {
 		e.address = ownerAddress
@@ -124,7 +127,9 @@ func (e endpoint) check(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-	if r.Host != e.address || (r.Method == http.MethodPost && (len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != "http://"+e.address)) {
+	origins := r.Header.Values("Origin")
+	if r.Host != e.address || (r.Method == http.MethodPost && len(origins) == 0) ||
+		(len(origins) != 0 && (len(origins) != 1 || origins[0] != "http://"+e.address)) {
 		http.Error(w, "Invalid host or origin.", http.StatusForbidden)
 		return false
 	}
@@ -203,9 +208,12 @@ func (s *system) end() {
 }
 
 func (s *system) expire() {
-	now := time.Now()
+	s.expireAt(time.Now())
+}
+
+func (s *system) expireAt(now time.Time) {
 	for id, sh := range s.shares {
-		if !now.Before(sh.expires) {
+		if !sh.expires.IsZero() && !now.Before(sh.expires) {
 			delete(s.shares, id)
 			sh.close()
 		}
@@ -244,10 +252,19 @@ func (e endpoint) start(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Choose individual files or one directory.", 400)
 		return
 	}
-	minutes, err := strconv.Atoi(r.PostForm.Get("minutes"))
-	if err != nil || minutes < 1 || minutes > 1440 {
-		http.Error(w, "Choose an expiry between 1 and 1440 minutes.", 400)
-		return
+	var duration time.Duration
+	if r.PostForm.Has("noExpiry") {
+		if len(r.PostForm["noExpiry"]) != 1 || r.PostForm.Get("noExpiry") != "on" || r.PostForm.Has("minutes") {
+			http.Error(w, "Choose either No expiry or a duration.", 400)
+			return
+		}
+	} else {
+		minutes, err := strconv.Atoi(r.PostForm.Get("minutes"))
+		if err != nil || len(r.PostForm["minutes"]) != 1 || minutes < 1 || minutes > 1440 {
+			http.Error(w, "Choose an expiry between 1 and 1440 minutes.", 400)
+			return
+		}
+		duration = time.Duration(minutes) * time.Minute
 	}
 	files := make(map[string]*selection)
 	seen := make(map[string]bool)
@@ -275,6 +292,7 @@ func (e endpoint) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sh := newScope(root)
+	sh.guestHost = e.guestHost
 	sh.directory = directory
 	sh.guests = make(map[string]guestSession)
 	sh.files = files
@@ -282,16 +300,17 @@ func (e endpoint) start(w http.ResponseWriter, r *http.Request) {
 	sh.inbox = partialPrefix + "inbox-" + sh.id
 	sh.grants = permissions{r.PostForm.Get("upload") == "on", r.PostForm.Get("download") == "on", r.PostForm.Get("delete") == "on"}
 	now := time.Now()
-	duration := time.Duration(minutes) * time.Minute
-	sh.expires = now.Add(duration)
 	sh.invite = rand.Text()
 	sh.inviteExpiry = now.Add(inviteLifetime)
 	e.shares[sh.id] = sh
-	sh.timer = time.AfterFunc(duration, func() {
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		e.expire()
-	})
+	if duration > 0 {
+		sh.expires = now.Add(duration)
+		sh.timer = time.AfterFunc(duration, func() {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			e.expire()
+		})
+	}
 	writeJSON(w, map[string]string{"id": sh.id})
 }
 
@@ -367,10 +386,10 @@ func writeJSON(w http.ResponseWriter, data any) {
 }
 
 func (sh *share) link() string {
-	if sh.invite == "" || !time.Now().Before(sh.inviteExpiry) {
+	if sh.invite == "" || (!sh.expires.IsZero() && !time.Now().Before(sh.inviteExpiry)) {
 		return ""
 	}
-	return "http://" + guestAddress + "/?share=" + sh.id
+	return "http://" + sh.guestHost + "/?share=" + sh.id
 }
 
 func (e endpoint) qr(w http.ResponseWriter, r *http.Request) {
@@ -395,10 +414,11 @@ func (e endpoint) qr(w http.ResponseWriter, r *http.Request) {
 }
 
 type shareStatus struct {
+	NoExpiry          bool
 	ID, Link, Code    string
 	Pending, Approved bool
 	Requests          []string
-	Expires           time.Time
+	Expires           time.Time `json:",omitzero"`
 	Grants            permissions
 	Files             []string
 	Uploads           map[string]string
@@ -413,9 +433,10 @@ func (e endpoint) status(w http.ResponseWriter, r *http.Request) {
 	e.expire()
 	state := struct {
 		SignedIn, Pending, Approved bool
+		NoExpiry                    bool
 		Share, Folder               string
 		Grants, Access              permissions
-		Expires                     time.Time
+		Expires                     time.Time `json:",omitzero"`
 		Drives                      []string
 		Shares                      []shareStatus
 	}{SignedIn: e.isOwner(r)}
@@ -428,7 +449,8 @@ func (e endpoint) status(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, sh := range e.shares {
 			item := shareStatus{ID: sh.id, Link: sh.link(), Expires: sh.expires, Grants: sh.grants, Uploads: sh.uploads}
-			if item.Link != "" {
+			item.NoExpiry = sh.expires.IsZero()
+			if item.Link != "" && time.Now().Before(sh.inviteExpiry) {
 				item.Code = sh.invite
 			}
 			for _, guest := range sh.guests {
@@ -468,6 +490,7 @@ func (e endpoint) status(w http.ResponseWriter, r *http.Request) {
 					state.Access = sh.grants
 					state.Grants = sh.grants
 					state.Expires = sh.expires
+					state.NoExpiry = sh.expires.IsZero()
 				}
 			}
 		}

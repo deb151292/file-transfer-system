@@ -258,6 +258,19 @@ func (e endpoint) publish(w http.ResponseWriter, r *http.Request) {
 	sh.root.Remove(source)
 }
 
+// Register under the system lock so deletion sees transfers across shares.
+func (s *system) trackTransfer(sh *share, names ...string) func() {
+	id := rand.Text()
+	for _, name := range names {
+		s.transfers[id] = append(s.transfers[id], filepath.Join(sh.root.Name(), name))
+	}
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.transfers, id)
+	}
+}
+
 func interruptTransfer(ctx context.Context, w http.ResponseWriter) func() {
 	controller := http.NewResponseController(w)
 	stop := context.AfterFunc(ctx, func() {
@@ -320,6 +333,7 @@ func (e endpoint) upload(w http.ResponseWriter, r *http.Request) {
 		dir = "."
 	}
 	root, err := sh.root.OpenRoot(dir)
+	defer e.trackTransfer(sh, path.Join(dir, name))()
 	e.mu.Unlock()
 	if err != nil {
 		http.Error(w, "Folder unavailable.", 409)
@@ -397,6 +411,7 @@ func (e endpoint) serveFile(w http.ResponseWriter, r *http.Request, preview bool
 		return
 	}
 	f, err := sh.root.Open(name)
+	defer e.trackTransfer(sh, name)()
 	e.mu.Unlock()
 	if err != nil {
 		http.Error(w, "File unavailable.", 404)
@@ -468,6 +483,11 @@ func (e endpoint) archive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	root, err := sh.root.OpenRoot(".")
+	paths := make([]string, 0, len(dirs))
+	for dir := range dirs {
+		paths = append(paths, dir)
+	}
+	defer e.trackTransfer(sh, paths...)()
 	e.mu.Unlock()
 	if err != nil {
 		http.Error(w, "Folder unavailable.", 404)
@@ -475,7 +495,7 @@ func (e endpoint) archive(w http.ResponseWriter, r *http.Request) {
 	}
 	defer root.Close()
 	defer interruptTransfer(sh.ctx, w)()
-	paths := make([]string, 0, len(dirs))
+	paths = paths[:0]
 	for dir := range dirs {
 		covered := false
 		for parent := path.Dir(dir); parent != "."; parent = path.Dir(parent) {

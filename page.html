@@ -74,12 +74,15 @@
       <h2 id="shareTitle">Share files</h2>
       <div id="selection"></div>
       <label>Expires in minutes<input type="number" name="minutes" min="1" max="1440" value="60" required></label>
+      <label class="bar"><input type="checkbox" name="noExpiry" id="noExpiry"> No expiry</label>
+      <p id="expiryNote" hidden>The share lasts until revoked or otherwise invalidated. Guest codes still expire and approval is required.</p>
       <div class="grants">
         <span>View included</span>
         <label>Upload<input name="upload" type="checkbox" role="switch"></label>
         <label>Download<input name="download" type="checkbox" role="switch"></label>
         <label>Delete<input name="delete" type="checkbox" role="switch"></label>
       </div>
+      <p id="directoryNote" hidden>Delete allows guests to permanently delete subdirectories and all their contents, as well as individual files.</p>
       <p>Guests must pair and wait for your approval.</p>
       <div class="bar"><button type="button" data-close>Cancel</button><button class="primary" id="link">Create link</button></div>
     </form>
@@ -94,7 +97,7 @@
   <dialog id="warning" aria-labelledby="title">
     <h2 id="title">Delete file?</h2>
     <p><b id="filename"></b></p>
-    <p>This permanently deletes the file from the PC. This cannot be undone.</p>
+    <p id="deleteWarning">This permanently deletes the file from the PC. This cannot be undone.</p>
     <div class="bar"><button id="cancel" data-close autofocus>Cancel</button><button id="confirm" class="danger">Delete</button></div>
   </dialog>
 </main>

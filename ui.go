@@ -27,8 +27,10 @@ func asset(contentType string, data []byte) http.HandlerFunc {
 var page = template.Must(template.New("page").Parse(pageSource))
 
 func (e endpoint) home(w http.ResponseWriter, r *http.Request) {
+	if !e.check(w, r) {
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 	page.Execute(w, e.ownerSide)
 }

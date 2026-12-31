@@ -66,11 +66,11 @@ func (c client) file(path, name string) string {
 func (c client) prepare(name string) url.Values {
 	c.t.Helper()
 	w := c.post("/delete/prepare", url.Values{"id": {name}}, 200)
-	var reply map[string]string
-	if json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply["id"] != name || reply["token"] == "" {
+	var reply struct{ ID, Token string }
+	if json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.ID != name || reply.Token == "" {
 		c.t.Fatal("Invalid confirmation")
 	}
-	return url.Values{"id": {name}, "token": {reply["token"]}}
+	return url.Values{"id": {name}, "token": {reply.Token}}
 }
 
 type fixture struct {
@@ -81,6 +81,10 @@ type fixture struct {
 }
 
 func setup(t *testing.T, grants url.Values) *fixture {
+	return setupWithHost(t, grants, guestAddress)
+}
+
+func setupWithHost(t *testing.T, grants url.Values, host string) *fixture {
 	t.Helper()
 	folder := t.TempDir()
 	root, err := os.OpenRoot(folder)
@@ -88,9 +92,10 @@ func setup(t *testing.T, grants url.Values) *fixture {
 		t.Fatal(err)
 	}
 	s := newSystem()
+	s.guestHost = host
 	t.Cleanup(func() { s.mu.Lock(); defer s.mu.Unlock(); s.end(); root.Close() })
 	owner := client{t, s.router(true), ownerAddress, nil, "", ""}
-	guest := client{t, s.router(false), guestAddress, nil, "", ""}
+	guest := client{t, s.router(false), host, nil, "", ""}
 	owner.post("/share", url.Values{"folder": {folder}}, 403)
 	login := url.Values{"code": {s.loginCode}}
 	owner.cookie = owner.post("/login", login, 200).Result().Cookies()[0]
@@ -106,6 +111,20 @@ func setup(t *testing.T, grants url.Values) *fixture {
 	return f
 }
 
+func TestLANShare(t *testing.T) {
+	const host = "192.168.1.42:8081"
+	f := setupWithHost(t, nil, host)
+	var state struct{ Shares []shareStatus }
+	w := f.owner.request("GET", "/status", nil, "", 200)
+	if err := json.Unmarshal(w.Body.Bytes(), &state); err != nil || len(state.Shares) != 1 ||
+		state.Shares[0].Link != "http://"+host+"/?share="+f.current.id {
+		t.Fatal("Expected a LAN guest link")
+	}
+	f.owner.request("GET", "/qr?share="+f.current.id, nil, "", 200)
+	f.pair()
+	f.guest.request("GET", f.guest.file("/files", ""), nil, "", 200)
+}
+
 func (f *fixture) create(data url.Values) {
 	if data == nil {
 		data = url.Values{}
@@ -114,7 +133,9 @@ func (f *fixture) create(data url.Values) {
 		data.Set("file", "sample.txt")
 	}
 	data.Set("workspace", f.owner.share)
-	data.Set("minutes", "60")
+	if !data.Has("noExpiry") {
+		data.Set("minutes", "60")
+	}
 	w := f.owner.post("/share", data, 200)
 	var response map[string]string
 	if json.Unmarshal(w.Body.Bytes(), &response) != nil {
@@ -339,13 +360,11 @@ func TestUnsafeTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []client{f.owner, f.guest} {
-		for _, name := range []string{"", "..", "../sample.txt", "dir/../sample.txt", "dir", "C:\\test", "sample.txt:stream", ".transfer-part", "/sample.txt"} {
+		for _, name := range []string{"", "..", "../sample.txt", "dir/../sample.txt", "C:\\test", "sample.txt:stream", ".transfer-part", "/sample.txt"} {
 			c.post("/delete/prepare", url.Values{"id": {name}}, 400)
 			f.intact(t, "sample")
-			if name != "dir" {
-				c.request("POST", c.file("/upload", name), strings.NewReader("test"), "http://"+c.address, 400)
-				c.request("GET", c.file("/download", name), nil, "", 404)
-			}
+			c.request("POST", c.file("/upload", name), strings.NewReader("test"), "http://"+c.address, 400)
+			c.request("GET", c.file("/download", name), nil, "", 404)
 		}
 		list := c.request("GET", c.file("/files", ""), nil, "", 200)
 		if strings.Contains(list.Body.String(), ".transfer-") {
@@ -367,6 +386,7 @@ func TestSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := f.owner.request("GET", f.owner.file("/zip", "")+"&dir=folder", nil, "", 200)
+	f.owner.post("/delete/prepare", url.Values{"id": {"folder"}}, 400)
 	checkArchive(t, w.Body.Bytes(), nil)
 	for _, c := range []client{f.owner, f.guest} {
 		c.post("/delete/prepare", url.Values{"id": {"alias"}}, 400)

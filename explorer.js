@@ -31,6 +31,7 @@ async function request(url, body) {
 let state = {}, items = [], dir = '', revision = 0, selected = new Set()
 const url = (path, params = {}) => path + '?' + new URLSearchParams({share: state.Share, ...params})
 const grants = access => ['View', ...Object.keys(access).filter(key => access[key])].join(' · ')
+const expiry = share => share.NoExpiry ? 'No expiry' : 'Expires ' + new Date(share.Expires).toLocaleString()
 const theme = dark => {
   document.documentElement.classList.toggle('dark', dark)
   el('theme').ariaLabel = dark ? 'Switch to light mode' : 'Switch to dark mode'
@@ -88,8 +89,8 @@ function render() {
       if (state.Access.Download) actions.append(link('Download ZIP', url('/zip', {dir:id})))
     } else {
       if (state.Access.Download) actions.append(link('Download', url('/download', {id})))
-      if (state.Access.Delete) actions.append(button('Delete', () => prepare(id), 'danger'))
     }
+    if (state.Access.Delete) actions.append(button('Delete', () => prepare(id), 'danger'))
     row.append(title, make('span',item.Type,'meta'), make('span',folder ? '—' : formatSize(item.Size),'meta'),
       make('span',new Date(item.Modified).toLocaleString(),'meta'), actions)
     list.append(row)
@@ -134,9 +135,12 @@ function navigate(next, push = true) {
 function shareDialog(ids) {
   const form = el('create')
   form.reset()
+  form.elements.minutes.disabled = false
+  show('expiryNote', false)
   const choices = el('selection')
   choices.replaceChildren()
   const directory = items.find(item => item.Folder && ids.includes(item.ID))
+  show('directoryNote', !!directory)
   text('shareTitle', directory ? 'Share directory' : 'Share files')
   for (const item of directory ? [directory] : items.filter(item => !item.Folder)) {
     const label = make('label')
@@ -157,9 +161,9 @@ function renderShares() {
   cards.replaceChildren()
   for (const share of state.Shares || []) {
     const card = make('article')
-    const status = share.Pending ? 'Awaiting approval' : share.Approved ? 'Approved' : share.Link ? 'Local test link' : 'Invitation expired'
+    const status = share.Pending ? 'Awaiting approval' : share.Approved ? 'Approved' : share.Link ? 'Guest link' : 'Invitation expired'
     card.append(make('strong', status), make('p', share.Files?.join('\n') || 'No files remaining.'),
-      make('p', grants(share.Grants) + ' · Expires ' + new Date(share.Expires).toLocaleString()))
+      make('p', grants(share.Grants) + ' · ' + expiry(share)))
     const actions = make('div','','bar')
     const manage = async (path, params = {}) => {
       await request(path, {share:share.ID, ...params})
@@ -170,15 +174,18 @@ function renderShares() {
       const input = make('input')
       input.readOnly = true
       input.value = share.Link
-      input.ariaLabel = 'Local test link'
-      const code = make('code', share.Code)
+      input.ariaLabel = 'Guest link'
       actions.append(input, button('Copy link', async () => {
         await navigator.clipboard.writeText(share.Link)
         text('status','Link copied.')
-      }), code, button('Copy code', async () => {
-        await navigator.clipboard.writeText(share.Code)
-        text('status','Code copied.')
-      }), button('QR code', () => {
+      }))
+      if (share.Code) {
+        actions.append(make('code', share.Code), button('Copy code', async () => {
+          await navigator.clipboard.writeText(share.Code)
+          text('status','Code copied.')
+        }))
+      } else actions.append(make('span', 'Guest code expired'))
+      actions.append(button('QR code', () => {
         el('qr').src = '/qr?' + new URLSearchParams({share:share.ID})
         el('qrDialog').showModal()
       }))
@@ -219,7 +226,7 @@ async function update() {
   } else {
     show('pair', !state.Share)
     text('status', state.Pending ? 'Waiting for approval.' : active ? '' : 'Pairing is required to access files.')
-    text('permissions', active ? grants(state.Access) + ' · Expires ' + new Date(state.Expires).toLocaleString() : '')
+    text('permissions', active ? grants(state.Access) + ' · ' + expiry(state) : '')
   }
   if (!changed) return
   document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close())
@@ -233,6 +240,12 @@ async function update() {
   else await refresh()
 }
 if (owner) {
+  el('noExpiry').onchange = () => {
+    const minutes = el('create').elements.minutes
+    if (!minutes.validity.valid) minutes.value = minutes.defaultValue
+    minutes.disabled = el('noExpiry').checked
+    show('expiryNote', minutes.disabled)
+  }
   el('drive').onchange = () => { el('root').elements.folder.value = el('drive').value }
   el('changeRoot').onclick = () => {
     explorerOpen = false
@@ -337,6 +350,10 @@ async function prepare(id) {
   if (share !== state.Share) return
   pending = {share,id,token:confirmation.token}
   text('filename',confirmation.name)
+  text('title', confirmation.directory ? 'Delete directory?' : 'Delete file?')
+  text('deleteWarning', confirmation.directory
+    ? 'This permanently deletes the directory and all files and subdirectories inside it. This cannot be undone.'
+    : 'This permanently deletes the file from the PC. This cannot be undone.')
   el('warning').showModal()
 }
 el('warning').onclose = () => { pending = undefined }
@@ -347,9 +364,9 @@ el('confirm').onclick = async () => {
   try {
     await request('/delete/confirm',confirmation)
     text('error','')
-    await refresh()
-    await update()
   } catch (error) { fail(error) }
+  await refresh().catch(fail)
+  await update().catch(fail)
 }
 async function start() {
   if (owner && invitation) await request('/login', {code:invitation})

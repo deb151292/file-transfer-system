@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"io"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFileOnlyShare(t *testing.T) {
@@ -226,7 +228,7 @@ func TestSharedDirectory(t *testing.T) {
 	}
 	c.request("GET", c.file("/files", "")+"&dir=../sibling", nil, "", 404)
 	c.request("GET", c.file("/download", "../sibling/secret.txt"), nil, "", 404)
-	c.post("/delete/prepare", url.Values{"id": {root["one"]}}, 400)
+	c.post("/delete/prepare", url.Values{"id": {root["one"]}}, 400) // Contains a partial upload.
 	c.post("/mkdir", nil, 404)
 	query := c.file("/zip", "") + "&dir=" + root["one"] + "&dir=" + root["two"]
 	c.request("GET", query+"&dir=../sibling", nil, "", 404)
@@ -257,6 +259,173 @@ func TestArchiveOverlapsAndNames(t *testing.T) {
 	checkArchive(t, w.Body.Bytes(), map[string]string{"one/docs/a.txt": "one/docs/a.txt", "two/docs/a.txt": "two/docs/a.txt"})
 	f.owner.request("GET", base+"&dir=one&dir=../outside", nil, "", 404)
 	f.owner.request("GET", base+"&dir=one&dir=%ZZ", nil, "", 400)
+}
+
+func directoryFixture(t *testing.T, grant bool) (*fixture, string) {
+	t.Helper()
+	f := setup(t, nil)
+	for _, name := range []string{"shared", "shared/empty", "shared/tree", "shared/tree/nested"} {
+		if err := f.files.Mkdir(name, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.files.WriteFile("shared/tree/nested/a.txt", []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	settings := url.Values{"directory": {"shared"}}
+	if grant {
+		settings.Set("delete", "on")
+	}
+	f.create(settings)
+	f.pair()
+	var list []entry
+	w := f.guest.request("GET", f.guest.file("/files", ""), nil, "", 200)
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || len(list) != 2 {
+		t.Fatal("Missing folders")
+	}
+	for _, item := range list {
+		if item.Name == "tree" {
+			return f, item.ID
+		}
+	}
+	t.Fatal("Missing tree")
+	return nil, ""
+}
+
+func TestDeleteDirectories(t *testing.T) {
+	for _, role := range []string{"owner", "guest"} {
+		t.Run(role, func(t *testing.T) {
+			f, tree := directoryFixture(t, true)
+			c, empty := f.owner, "shared/empty"
+			if role == "guest" {
+				c = f.guest
+				for id, item := range f.current.files {
+					if item.path == "empty" {
+						empty = id
+					}
+				}
+			} else {
+				tree = "shared/tree"
+			}
+			c.prepare(tree) // Dismiss the prompt without submitting it.
+			if _, err := f.files.Lstat("shared/tree/nested/a.txt"); err != nil {
+				t.Fatal(err)
+			}
+			c.post("/delete/confirm", c.prepare(empty), 200)
+			token := c.prepare(tree)
+			c.post("/delete/confirm", token, 200)
+			c.post("/delete/confirm", token, 409)
+			for _, dir := range []string{"shared/empty", "shared/tree"} {
+				if _, err := f.files.Lstat(dir); !os.IsNotExist(err) {
+					t.Fatal("Directory still exists")
+				}
+			}
+			if len(f.current.files) != 0 {
+				t.Fatal("Stale directory IDs")
+			}
+			f.intact(t, "sample")
+		})
+	}
+}
+
+func TestDirectoryDenials(t *testing.T) {
+	f, id := directoryFixture(t, false)
+	f.guest.post("/delete/prepare", url.Values{"id": {id}}, 403)
+	f.owner.post("/delete/prepare", url.Values{"id": {"shared"}}, 400)
+	for _, root := range []string{"", ".", "..", "C:/", "shared/tree/.."} {
+		f.owner.post("/delete/prepare", url.Values{"id": {root}}, 400)
+	}
+	f.create(url.Values{"directory": {"shared"}, "delete": {"on"}})
+	f.pair()
+	for _, target := range []string{"", ".", "tree", "../shared", "shared"} {
+		f.guest.post("/delete/prepare", url.Values{"id": {target}}, 400)
+	}
+	f.create(url.Values{"delete": {"on"}})
+	f.pair()
+	f.guest.post("/delete/prepare", url.Values{"id": {"shared/tree"}}, 400)
+	if _, err := f.files.Lstat("shared/tree/nested/a.txt"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDirectoryChanges(t *testing.T) {
+	for _, scenario := range []string{"modified", "partial", "revoked", "active"} {
+		t.Run(scenario, func(t *testing.T) {
+			f, id := directoryFixture(t, true)
+			token := f.guest.prepare(id)
+			want := 409
+			switch scenario {
+			case "modified":
+				if err := f.files.WriteFile("shared/tree/nested/a.txt", []byte("changed"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "partial":
+				if err := f.files.WriteFile("shared/tree/nested/.transfer-part", nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "revoked":
+				f.owner.post("/revoke", url.Values{"share": {f.current.id}}, 200)
+				want = 403
+			case "active":
+				f.mu.Lock()
+				done := f.trackTransfer(f.workspace, "shared/tree/nested/a.txt")
+				f.mu.Unlock()
+				defer done()
+			}
+			f.guest.post("/delete/confirm", token, want)
+			if _, err := f.files.Lstat("shared/tree/nested/a.txt"); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestShareDeadline(t *testing.T) {
+	f := setup(t, url.Values{"noExpiry": {"on"}})
+	f.pair()
+	permanent := f.current
+	if !permanent.expires.IsZero() || permanent.timer != nil {
+		t.Fatal("Unexpected deadline")
+	}
+	for _, c := range []client{f.owner, f.guest} {
+		body := c.request("GET", "/status", nil, "", 200).Body.String()
+		if !strings.Contains(body, `"NoExpiry":true`) || strings.Contains(body, `"Expires":`) {
+			t.Fatal("Incorrect expiry summary")
+		}
+	}
+	f.create(nil)
+	timed := f.current
+	if !timed.expires.After(time.Now()) || timed.timer == nil {
+		t.Fatal("Expected timed share")
+	}
+	f.mu.Lock()
+	permanent.inviteExpiry = time.Now().Add(-time.Minute)
+	f.expireAt(time.Now().Add(48 * time.Hour))
+	f.mu.Unlock()
+	if f.shares[timed.id] != nil || f.shares[permanent.id] == nil {
+		t.Fatal("Wrong share expired")
+	}
+	f.guest.share = permanent.id
+	f.guest.post("/pair", url.Values{"code": {permanent.invite}}, 403)
+	if permanent.link() == "" || strings.Contains(f.owner.request("GET", "/status", nil, "", 200).Body.String(), permanent.invite) {
+		t.Fatal("Expected the share link without the expired guest code")
+	}
+	f.guest.request("GET", f.guest.file("/files", ""), nil, "", 200)
+	f.owner.post("/revoke", url.Values{"share": {permanent.id}}, 200)
+	f.guest.request("GET", f.guest.file("/files", ""), nil, "", 404)
+}
+
+func TestInvalidDeadline(t *testing.T) {
+	f := setup(t, nil)
+	for _, data := range []url.Values{
+		{}, {"minutes": {"0"}}, {"minutes": {"-1"}}, {"minutes": {"1441"}},
+		{"minutes": {"bad"}}, {"minutes": {"1", "2"}}, {"noExpiry": {"false"}},
+		{"noExpiry": {"on"}, "minutes": {"60"}}, {"noExpiry": {"on"}, "minutes": {""}},
+	} {
+		data.Set("workspace", f.owner.share)
+		data.Set("file", "sample.txt")
+		f.owner.post("/share", data, 400)
+	}
 }
 
 func checkArchive(t *testing.T, data []byte, expected map[string]string) {
