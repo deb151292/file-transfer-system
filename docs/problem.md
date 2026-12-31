@@ -2,15 +2,17 @@
 
 I want to move large videos between my PC and phone using a browser. The PC hosts the files. From either device, I want to browse the files, upload to the PC and download from it. I manage sharing from a local dashboard on the PC. The phone uses a guest URL and must pair before it can access files. Every deletion requires confirmation.
 
-## Local and LAN sharing
+## Local, LAN and remote sharing
 
 The owner can browse a trusted root and its subfolders, create folders, upload files and export ZIPs. Choosing a folder grants no guest access. After pairing and approval, a guest can browse the selected files or one shared directory. A new link requires a new selection and independent grants for upload, download and delete. The owner must publish a private submission before it appears in the share.
 
 The owner can choose a timed share or explicitly select **No expiry**. The latter removes only the share deadline. Guest codes and confirmations still expire, and revocation or stopping the app ends access.
 
+The owner can use the suggested Guest IP for LAN access or explicitly start a LocalTunnel session through an external public relay. Stopping the tunnel ends remote access through that relay. The guest still needs a code and approval.
+
 ## Windows PowerShell trial
 
-From the repository root, run `go run .` with Go 1.25 or later for local testing. For a phone on the same LAN, use `go run . -lan-ip <PC IPv4 address>` with the address from `ipconfig`. Only the guest service accepts LAN connections. In another PowerShell window, create a temporary folder and open a guest profile for the local trial.
+From the repository root, run `go run .` with Go 1.25 or later. The guest service uses LAN mode when it detects one suitable address. If detection is ambiguous or unavailable, it stays local. Use `go run . -lan-ip <PC IPv4 address>` to choose the host address manually or `go run . -lan-ip=` for local-only testing. In another PowerShell window, create a temporary folder and open a guest profile for the local trial.
 
 ```powershell
 $demo = Join-Path $env:TEMP ("explorer-" + [guid]::NewGuid())

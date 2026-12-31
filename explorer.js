@@ -190,6 +190,17 @@ function renderShares() {
         el('qr').src = '/qr?' + new URLSearchParams({share:share.ID})
         el('qrDialog').showModal()
       }))
+      if (share.RemoteLink) {
+        const remote = make('input')
+        remote.readOnly = true
+        remote.value = share.RemoteLink
+        remote.ariaLabel = 'Remote guest link'
+        actions.append(remote, button('Copy remote link', () => navigator.clipboard.writeText(share.RemoteLink)),
+          button('Remote QR code', () => {
+            el('qr').src = '/qr?' + new URLSearchParams({share:share.ID, remote:'1'})
+            el('qrDialog').showModal()
+          }))
+      }
     }
     for (const request of share.Requests || []) {
       actions.append(button('Approve guest ' + request.slice(0,6), () => manage('/approve',{request}), 'primary'))
@@ -215,7 +226,17 @@ async function update() {
   show('navigation', active && !!state.Folder)
   show('upload', active && state.Access.Upload)
   if (owner) {
+    const tunnel = state.Tunnel
+    text('tunnelState', tunnel.State + (tunnel.Error ? ' · ' + tunnel.Error : ''))
+    el('startTunnel').disabled = !['stopped','failed'].includes(tunnel.State)
+    el('stopTunnel').disabled = !['starting','running'].includes(tunnel.State)
+    el('remoteURL').value = tunnel.URL
+    show('remoteURL', !!tunnel.URL)
+    show('copyRemote', !!tunnel.URL)
+    if (sharesChanged && el('qrDialog').open) el('qrDialog').close()
     show('root', state.SignedIn && !active)
+    show('network', state.SignedIn)
+    if (changed && state.SignedIn) refreshIP().catch(fail)
     if (!state.SignedIn) text('error','Use the dashboard opened by the local app.')
     if (state.SignedIn && drivePicker?.options.length === 1) {
       for (const drive of state.Drives || []) drivePicker.add(new Option(drive, drive))
@@ -240,7 +261,39 @@ async function update() {
   if (state.Folder) await navigate([],false)
   else await refresh()
 }
+async function refreshIP() {
+  const network = await (await request('/network')).json()
+  const choices = network.Candidates || []
+  const field = el('guestIP')
+  el('addresses').replaceChildren(...choices.map(ip => new Option(ip, ip)))
+  if (!field.value || (!field.dataset.manual && !choices.includes(field.value))) {
+    field.value = network.Selected || choices[0] || ''
+  }
+  show('applyIP', network.LAN)
+  const mode = network.LAN ? 'Active LAN address ' + network.Selected : 'Local only. Start with -lan-ip to enable LAN access.'
+  text('networkNote', mode + (choices.length > 1 ? ' Choose the address on your guest’s network.' :
+    choices.length ? '' : ' No LAN address detected. Enter one manually.'))
+}
 if (owner) {
+  el('qrDialog').onclose = () => el('qr').removeAttribute('src')
+  el('copyRemote').onclick = () => navigator.clipboard.writeText(state.Tunnel.URL).catch(fail)
+  for (const action of ['start','stop']) {
+    el(action + 'Tunnel').onclick = async () => {
+      try {
+        await request('/tunnel/' + action, {})
+        await update()
+      } catch (error) { fail(error) }
+    }
+  }
+  el('guestIP').oninput = () => { el('guestIP').dataset.manual = 'yes' }
+  el('refreshIP').onclick = () => refreshIP().catch(fail)
+  el('applyIP').onclick = async () => {
+    try {
+      await request('/network', {ip: el('guestIP').value})
+      await refreshIP()
+      await update()
+    } catch (error) { fail(error) }
+  }
   el('noExpiry').onchange = () => {
     const minutes = el('create').elements.minutes
     if (!minutes.validity.valid) minutes.value = minutes.defaultValue

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -60,6 +61,7 @@ type selection struct {
 }
 
 type system struct {
+	tunnel    *tunnel
 	transfers map[string][]string
 	guestHost string
 	mu        sync.Mutex
@@ -70,7 +72,7 @@ type system struct {
 }
 
 func newSystem() *system {
-	return &system{guestHost: guestAddress, loginCode: rand.Text(), shares: make(map[string]*share), transfers: make(map[string][]string)}
+	return &system{tunnel: newTunnel(), guestHost: guestAddress, loginCode: rand.Text(), shares: make(map[string]*share), transfers: make(map[string][]string)}
 }
 
 type endpoint struct {
@@ -87,6 +89,10 @@ func (s *system) router(owner bool) *http.ServeMux {
 		e.address = ownerAddress
 		e.cookie = "owner_session"
 		mux.HandleFunc("POST /login", e.action(e.login))
+		mux.HandleFunc("GET /network", e.action(e.network))
+		mux.HandleFunc("POST /network", e.action(e.selectIP))
+		mux.HandleFunc("POST /tunnel/start", e.controlTunnel)
+		mux.HandleFunc("POST /tunnel/stop", e.controlTunnel)
 		mux.HandleFunc("POST /root", e.action(e.openRoot))
 		mux.HandleFunc("POST /mkdir", e.action(e.mkdir))
 		mux.HandleFunc("POST /publish", e.action(e.publish))
@@ -98,8 +104,8 @@ func (s *system) router(owner bool) *http.ServeMux {
 		mux.HandleFunc("POST /pair", e.action(e.pair))
 	}
 	mux.HandleFunc("GET /{$}", e.home)
-	mux.HandleFunc("GET /explorer.css", asset("text/css", styles))
-	mux.HandleFunc("GET /explorer.js", asset("text/javascript", script))
+	mux.HandleFunc("GET /explorer.css", e.asset("text/css", styles))
+	mux.HandleFunc("GET /explorer.js", e.asset("text/javascript", script))
 	mux.HandleFunc("GET /status", e.status)
 	mux.HandleFunc("GET /files", e.fileRoute(e.list))
 	mux.HandleFunc("GET /zip", e.fileRoute(e.archive))
@@ -128,8 +134,22 @@ func (e endpoint) check(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 	origins := r.Header.Values("Origin")
-	if r.Host != e.address || (r.Method == http.MethodPost && len(origins) == 0) ||
-		(len(origins) != 0 && (len(origins) != 1 || origins[0] != "http://"+e.address)) {
+	address := e.address
+	origin := "http://" + address
+	if !e.ownerSide {
+		e.mu.Lock()
+		address = e.guestHost
+		e.mu.Unlock()
+		origin = "http://" + address
+		// LocalTunnel rewrites only the first Host on a connection. Later
+		// requests can retain the assigned public hostname.
+		remote := e.tunnel.status().URL
+		if remote != "" && (r.Host == "127.0.0.1" || r.Host == strings.TrimPrefix(remote, "https://")) {
+			address, origin = r.Host, remote
+		}
+	}
+	if r.Host != address || (r.Method == http.MethodPost && len(origins) == 0) ||
+		(len(origins) != 0 && (len(origins) != 1 || origins[0] != origin)) {
 		http.Error(w, "Invalid host or origin.", http.StatusForbidden)
 		return false
 	}
@@ -392,6 +412,13 @@ func (sh *share) link() string {
 	return "http://" + sh.guestHost + "/?share=" + sh.id
 }
 
+func (sh *share) remoteLink(base string) string {
+	if base == "" || sh.link() == "" {
+		return ""
+	}
+	return base + "/?share=" + sh.id
+}
+
 func (e endpoint) qr(w http.ResponseWriter, r *http.Request) {
 	if !e.check(w, r) {
 		return
@@ -404,7 +431,15 @@ func (e endpoint) qr(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Link unavailable.", 403)
 		return
 	}
-	png, err := qrcode.Encode(sh.link(), qrcode.Medium, 256)
+	link := sh.link()
+	if r.URL.Query().Get("remote") == "1" {
+		link = sh.remoteLink(e.tunnel.status().URL)
+	}
+	if link == "" {
+		http.Error(w, "Link unavailable.", 403)
+		return
+	}
+	png, err := qrcode.Encode(link, qrcode.Medium, 256)
 	if err != nil {
 		http.Error(w, "QR unavailable.", 500)
 		return
@@ -414,6 +449,7 @@ func (e endpoint) qr(w http.ResponseWriter, r *http.Request) {
 }
 
 type shareStatus struct {
+	RemoteLink        string
 	NoExpiry          bool
 	ID, Link, Code    string
 	Pending, Approved bool
@@ -432,6 +468,7 @@ func (e endpoint) status(w http.ResponseWriter, r *http.Request) {
 	defer e.mu.Unlock()
 	e.expire()
 	state := struct {
+		Tunnel                      tunnelStatus
 		SignedIn, Pending, Approved bool
 		NoExpiry                    bool
 		Share, Folder               string
@@ -441,6 +478,7 @@ func (e endpoint) status(w http.ResponseWriter, r *http.Request) {
 		Shares                      []shareStatus
 	}{SignedIn: e.isOwner(r)}
 	if state.SignedIn {
+		state.Tunnel = e.tunnel.status()
 		state.Drives = drives()
 		if e.workspace != nil {
 			state.Share = e.workspace.id
@@ -450,6 +488,7 @@ func (e endpoint) status(w http.ResponseWriter, r *http.Request) {
 		for _, sh := range e.shares {
 			item := shareStatus{ID: sh.id, Link: sh.link(), Expires: sh.expires, Grants: sh.grants, Uploads: sh.uploads}
 			item.NoExpiry = sh.expires.IsZero()
+			item.RemoteLink = sh.remoteLink(state.Tunnel.URL)
 			if item.Link != "" && time.Now().Before(sh.inviteExpiry) {
 				item.Code = sh.invite
 			}

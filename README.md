@@ -1,6 +1,6 @@
 # file-transfer-system
 
-The app runs on a Windows, macOS or Linux host. The owner dashboard listens on `127.0.0.1:8080`. The guest explorer defaults to `127.0.0.1:8081` and supports opt-in LAN access. Use separate browser profiles for local testing because cookies are shared across ports within a profile. The app serves its own CSS, JavaScript and QR codes. It runs without Node.js or a CDN.
+The app runs on a Windows, macOS or Linux host. The owner dashboard listens on `127.0.0.1:8080`. The guest explorer uses port 8081 and automatically enables LAN access when the host has one suitable LAN IPv4 address. Use separate browser profiles for local testing. The app serves its own CSS, JavaScript and QR codes. It runs without Node.js or a CDN.
 
 ## Explorer and access
 
@@ -42,13 +42,13 @@ go version
 go run .
 ```
 
-For LAN sharing, stop the local instance first. Run `ipconfig` and use the IPv4 address of the PC's active Wi-Fi adapter, or Ethernet if the PC is wired to the same network as the phone. Replace the example address below.
+To override detection, stop the running instance and replace the example with the host's **Guest IP**.
 
 ```powershell
 go run . -lan-ip 192.168.1.42
 ```
 
-Only the guest listener binds to `0.0.0.0:8081`. Open the printed guest page address on the phone, for example `http://192.168.1.42:8081/`. Use the owner's **Copy link** or QR code to join a specific share. Both use the configured IP. The server requires that exact host and port, and POST requests require the matching HTTP origin. If the PC address changes, restart with the new IPv4 address and create a new share.
+Only the guest listener binds to `0.0.0.0:8081`. Use the owner's **Copy link** or QR code to join a specific share. Both use the configured IP. The server requires that exact host and port, and POST requests require the matching HTTP origin.
 
 Keep the app running. In a second PowerShell window, create a fresh sample folder and a temporary guest profile. Keep the upload and download fixtures outside the shared folder.
 
@@ -85,6 +85,36 @@ $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
 6. On the owner page try deleting `owner sample.txt`. On the guest page use `upload.txt`. Verify the exact name and warning. Select **Cancel**, then reopen the prompt and press **Esc**. Both files should remain. Confirm each deletion and check that the list refreshes.
 7. Select **Revoke** and verify that the guest returns to pairing. Use **Share** on the **clips** directory, enable Download and repeat the code and approval steps. Verify that the guest can browse its contents but cannot navigate to the parent. Revoke the share and close the temporary guest profile.
 8. For a directory test, create a disposable subdirectory inside **clips** and upload a sample file into it. In the share dialog set 15 minutes, check **No expiry** and verify that the minutes field is disabled. Uncheck it to restore 15, then check it again and grant **Delete**. Pair and approve in a guest profile. Reload both pages and check the share summary. On the guest page, select **Delete** on the disposable directory. Verify the name and contents warning, cancel, then repeat and confirm. Verify the shared root remains and revoke the share.
+
+## Guest IP and two-device checks
+
+On all three platforms, `go run .` checks active network interfaces for private IPv4 addresses. With one suitable address, the guest listener accepts connections on all IPv4 interfaces and the guest URL uses that address. Startup prints the mode, owner URL and guest base URL. The owner dashboard stays at `http://127.0.0.1:8080/`. For a host at the example address, the guest base is `http://192.168.1.42:8081/`.
+
+With no suitable address or several candidates, the app explains the fallback and uses `http://127.0.0.1:8081/` for local testing. Use `go run . -lan-ip <device-ip>` with the host address on the phone's network to override detection. Use `go run . -lan-ip=` to request local-only mode explicitly. Automatic LAN startup never starts LocalTunnel.
+
+**Refresh IP** repeats discovery. In LAN mode, select or enter an assigned host address and use **Apply LAN IP** to update existing links, QR codes and validation. Use the updated link on the phone.
+
+1. On Windows, follow the PowerShell sample setup above. On macOS or Linux, use the shell sample setup. Connect the phone to the same network as the host.
+2. Run `go run .` and check for LAN mode. If the app falls back to local mode, restart with the explicit address above. Open the disposable folder and create a view-only share.
+3. On the phone, open the LAN link or scan its QR code. Enter the separate guest code and wait for owner approval. Check that only the selected file appears. Revoke the share and verify that the phone returns to pairing.
+
+## Optional LocalTunnel remote sharing
+
+LocalTunnel uses an external public relay. Starting it makes the guest service publicly reachable. Guest codes, approval and share permissions still apply. Local and LAN use require only Go. For remote mode, install Node.js 22 or later and npm, then run these commands from the project root in PowerShell or a macOS/Linux shell.
+
+```sh
+cd tunnel
+npm ci --ignore-scripts
+npm test
+cd ..
+go run .
+```
+
+Run the app from the repository root or keep the installed `tunnel` directory beside the executable. The app launches the installed helper only when the owner selects **Start tunnel**. It forwards only to the loopback guest service. No package installation happens at startup.
+
+1. Select **Start tunnel** and wait for **running**. The panel shows the assigned HTTPS address and a **Copy** action. Each active share has a separate **Copy remote link** and **Remote QR code**.
+2. On the second device, use the remote link or QR code and enter the separate guest code. Approve the request on the host. Verify the selected file is visible and the dashboard is inaccessible.
+3. Select **Stop tunnel**. Check that the remote address and QR controls disappear and the remote link stops working. Local and LAN shares retain their settings. Restarting the tunnel requires another click and may assign a different address.
 
 ## Run the checks
 

@@ -16,11 +16,12 @@ var styles []byte
 //go:embed explorer.js
 var script []byte
 
-func asset(contentType string, data []byte) http.HandlerFunc {
+func (e endpoint) asset(contentType string, data []byte) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !e.check(w, r) {
+			return
+		}
 		w.Header().Set("Content-Type", contentType)
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Cache-Control", "no-store")
 		w.Write(data)
 	}
 }

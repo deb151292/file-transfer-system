@@ -18,6 +18,23 @@
 <main>
   <p id="status" role="status">{{if .Owner}}Sharing is off.{{else}}Pairing is required to access files.{{end}}</p>
   {{if .Owner}}
+  <section id="network" hidden>
+    <div class="bar">
+      <label>Guest IP <input id="guestIP" list="addresses" autocomplete="off" placeholder="LAN IPv4"></label>
+      <datalist id="addresses"></datalist>
+      <button id="refreshIP">Refresh IP</button>
+      <button id="applyIP" hidden>Apply LAN IP</button>
+    </div>
+    <p id="networkNote" role="status"></p>
+    <div class="bar">
+      <button id="startTunnel">Start tunnel</button>
+      <button id="stopTunnel" disabled>Stop tunnel</button>
+      <span id="tunnelState" role="status">Stopped</span>
+      <input id="remoteURL" aria-label="Remote guest address" readonly hidden>
+      <button id="copyRemote" hidden>Copy</button>
+    </div>
+    <p>Starting a tunnel makes the guest service reachable through a public LocalTunnel relay.</p>
+  </section>
   <form id="root" class="gate" action="/root" hidden>
     <h1>Choose a folder</h1>
     {{if .Windows}}<label>Windows drive<select id="drive"><option value="">Choose a drive</option></select></label>{{end}}
@@ -88,7 +105,7 @@
     </form>
   </dialog>
   <dialog id="qrDialog" aria-label="Invitation QR code">
-    <h2>Local invitation</h2><img id="qr" alt="Guest invitation QR code"><button data-close>Close</button>
+    <h2>Guest invitation</h2><img id="qr" alt="Guest invitation QR code"><button data-close>Close</button>
   </dialog>
   {{end}}
   <dialog id="preview" aria-labelledby="previewName">

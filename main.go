@@ -7,8 +7,11 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"os/exec"
+	"os/signal"
 	"runtime"
+	"syscall"
 	"time"
 )
 
@@ -24,6 +27,14 @@ func guestRouter() *http.ServeMux { return app.router(false) }
 
 // The wildcard is only a bind address. Browsers must use one exact PC address.
 func guestAddresses(lanIP string) (listen, host string, err error) {
+	return startupGuest(lanIP, nil, net.InterfaceAddrs)
+}
+
+func startupGuest(lanIP string, candidates []string, assigned func() ([]net.Addr, error)) (listen, host string, err error) {
+	automatic := lanIP == ""
+	if automatic && len(candidates) == 1 {
+		lanIP = candidates[0]
+	}
 	if lanIP == "" {
 		return guestAddress, guestAddress, nil
 	}
@@ -31,14 +42,20 @@ func guestAddresses(lanIP string) (listen, host string, err error) {
 	if err != nil || !ip.Is4() || !ip.IsGlobalUnicast() {
 		return "", "", fmt.Errorf("-lan-ip must be a non-loopback unicast IPv4 address")
 	}
-	addrs, err := net.InterfaceAddrs()
+	addrs, err := assigned()
 	if err != nil {
+		if automatic {
+			return guestAddress, guestAddress, nil
+		}
 		return "", "", err
 	}
 	for _, addr := range addrs {
 		if network, ok := addr.(*net.IPNet); ok && network.IP.Equal(ip.AsSlice()) {
 			return "0.0.0.0:8081", net.JoinHostPort(ip.String(), "8081"), nil
 		}
+	}
+	if automatic {
+		return guestAddress, guestAddress, nil
 	}
 	return "", "", fmt.Errorf("-lan-ip must be assigned to this PC")
 }
@@ -62,9 +79,19 @@ func openDashboard(bootstrap string) {
 }
 
 func main() {
-	lanIP := flag.String("lan-ip", "", "PC IPv4 address for guest LAN access (default: local only)")
+	lanIP := flag.String("lan-ip", "", "PC IPv4 address for guest LAN access (default: auto-detect, empty value: local only)")
 	flag.Parse()
-	guestListen, guestHost, err := guestAddresses(*lanIP)
+	explicit := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "lan-ip" {
+			explicit = true
+		}
+	})
+	var candidates []string
+	if !explicit {
+		candidates = discoverLAN()
+	}
+	guestListen, guestHost, err := startupGuest(*lanIP, candidates, net.InterfaceAddrs)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -91,12 +118,33 @@ func main() {
 	}
 
 	log.Printf("Owner dashboard http://%s/", owner.Addr)
+	if guestHost != guestAddress {
+		log.Print("Mode: LAN")
+	} else if explicit {
+		log.Print("Mode: local only (explicit)")
+	} else {
+		reason := "no usable LAN IPv4 address"
+		if len(candidates) > 1 {
+			reason = "multiple LAN IPv4 addresses"
+		}
+		log.Printf("Mode: local only (%s). To choose an address, run go run . -lan-ip <device-ip>", reason)
+	}
 	bootstrap := app.loginCode
 	log.Printf("Guest listener %s", guestListener.Addr())
 	log.Printf("Guest page http://%s/", guestHost)
-	go func() {
-		log.Fatal(guest.Serve(guestListener))
-	}()
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(signals)
+	errs := make(chan error, 2)
+	go func() { errs <- guest.Serve(guestListener) }()
 	go openDashboard(bootstrap)
-	log.Fatal(owner.Serve(ownerListener))
+	go func() { errs <- owner.Serve(ownerListener) }()
+	select {
+	case <-signals:
+	case err := <-errs:
+		log.Print(err)
+	}
+	owner.Close()
+	app.tunnel.shutdown()
+	guest.Close()
 }
